@@ -508,3 +508,14 @@ input::placeholder, textarea::placeholder { color: var(--line-strong); }
 .student-row .row-value.today.done { color: var(--accent-mid); }
 .add-row .row-label { color: var(--accent); font-weight: 600; }
 .list + .sec, .list + .list { margin-top: 18px; }
+
+/* ---------- 체험 모드 띠 ---------- */
+.demo-bar {
+  position: relative;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
+  background: var(--accent-soft); color: var(--accent-strong); font-size: 13.5px;
+  border-bottom: 1px solid var(--line);
+}
+.demo-bar b { font-weight: 700; }
+.demo-bar .link-btn { font-size: 13.5px; padding: 2px 0; }

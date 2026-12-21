@@ -6,10 +6,13 @@ import * as drive from './sync.js';
 import { CONFIG } from './config.js';
 import { TERMS_VERSION, CONSENT_ITEMS, termsHtml } from './terms.js';
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.3';
 const SCHEMA = 3; // 데이터 구조 버전. 필드를 바꾸면 올리고 normalize()에 변환을 넣는다.
 const app = document.getElementById('app');
-let S = null; // 전체 상태
+let S = null; // 전체 상태 (체험 중에는 체험용 상태)
+let REAL = null; // 체험 중일 때 잠시 비켜 둔 실제 기록
+let DEMO = false; // 체험 모드: 저장·동기화하지 않고, 실제 기록과 완전히 분리
+const DEMO_KEY = 'jindo-demo'; // 체험 데이터는 이 탭의 sessionStorage에만 둔다
 let deferredInstall = null; // 안드로이드 설치 프롬프트
 
 /* =========================================================
@@ -168,6 +171,13 @@ function stampChanges() {
 }
 
 async function commit(msg) {
+  if (DEMO) {
+    try {
+      sessionStorage.setItem(DEMO_KEY, JSON.stringify(S));
+    } catch {}
+    if (msg) toast(msg);
+    return;
+  }
   try {
     stampChanges();
     await saveState(S);
@@ -244,7 +254,7 @@ function todayStatus(st) {
 
 // 설치한 앱 아이콘에 '기록 안 된 수업' 수를 숫자로 표시 (지원하는 기기만)
 function updateBadge() {
-  if (!('setAppBadge' in navigator)) return;
+  if (DEMO || !('setAppBadge' in navigator)) return;
   const n = missedLessons().length + S.students.filter((st) => todayStatus(st)?.pending).length;
   (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
@@ -319,7 +329,7 @@ let syncing = false;
 let pendingApply = false;
 
 function scheduleSync(delay = 2500) {
-  if (!syncInfo().enabled) return;
+  if (DEMO || !syncInfo().enabled) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => syncNow(), delay);
 }
@@ -409,7 +419,7 @@ const syncPayload = () => ({
 
 async function syncNow({ manual = false } = {}) {
   const si = syncInfo();
-  if (!si.enabled || syncing || !syncConfigured()) return;
+  if (DEMO || !si.enabled || syncing || !syncConfigured()) return;
   if (!consentOk()) {
     setSync({ status: 'consent' });
     return refreshSyncUI();
@@ -514,7 +524,10 @@ function go(hash, replace = false) {
 }
 
 function shell({ title, sub = '', back = '', right = '', body }) {
-  return `
+  const demoBar = DEMO
+    ? `<div class="demo-bar"><span><b>체험 중</b> · 실제 기록과 분리돼 있어요</span><button class="link-btn" data-act="exitDemo">체험 끝내기</button></div>`
+    : '';
+  return `${demoBar}
   <header class="bar">
     ${back ? `<a class="icon-btn" href="${back}" aria-label="뒤로">${ICON.back}</a>` : `<span class="brand-mark">${ICON.mark}</span>`}
     <div class="bar-title"><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div>
@@ -702,7 +715,8 @@ function pageHome() {
         <h2>교재마다 어디까지 했는지,<br>멈춘 곳에는 책갈피를.</h2>
         <p class="muted">학생을 추가하고 교재를 등록하면, 수업이 끝날 때마다 진도와 숙제를 남길 수 있어요. 시험대비로 잠시 멈춘 교재는 책갈피 위치부터 다시 시작합니다.</p>
         <a class="btn primary block" href="#/student-new">학생 추가하기</a>
-        <button class="btn ghost block" data-act="sample">예시 데이터로 둘러보기</button>
+        <button class="btn ghost block" data-act="sample">예시 데이터로 체험하기</button>
+        <p class="muted small">체험은 실제 기록과 분리돼 저장·동기화되지 않아요.</p>
       </div>`;
   } else {
     const missed = missedLessons();
@@ -1829,6 +1843,7 @@ const SET_ICON = {
   cloud: svgLine('<path d="M7.5 18.5h9.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 9.6a4.5 4.5 0 0 0 .5 8.9z"/><path d="M12 11v5M9.8 13.2 12 11l2.2 2.2"/>'),
   doc: svgLine('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'),
   info: svgLine('<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/>'),
+  demo: svgLine('<path d="M9 4h6M10 4v5.5L5.5 18A1.5 1.5 0 0 0 6.8 20h10.4a1.5 1.5 0 0 0 1.3-2L14 9.5V4"/><path d="M7.5 14h9"/>'),
   chev: svgLine('<path d="M9.5 6l6 6-6 6"/>'),
   check: svgLine('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 2),
 };
@@ -1866,6 +1881,10 @@ function snapLabel(key, savedAt) {
 }
 
 function pageSettings(sub) {
+  if (sub && DEMO && DEMO_BLOCKED_PAGES.has(sub)) {
+    const body = `<div class="empty"><p>체험 중에는 백업·저장 공간·동기화·초기화를 쓸 수 없어요.<br>실제 기록을 보호하기 위해서예요.</p><button class="btn primary" data-act="exitDemo">체험 끝내기</button></div>`;
+    return { html: shell({ title: '설정', back: '#/settings', body }) };
+  }
   if (sub) return pageSettingsSub(sub);
   const body = `
     ${list([listRow({ icon: SET_ICON.theme, label: '화면 모드', value: THEME_LABEL[themePref()], href: '#/settings/theme' })])}
@@ -1879,6 +1898,11 @@ function pageSettings(sub) {
       listRow({ icon: ICON.bell, label: '알림', value: '앱 안 알림', href: '#/settings/notify' }),
       listRow({ icon: SET_ICON.install, label: '휴대폰에 앱으로 설치', href: '#/settings/install' }),
     ])}
+    ${list([
+      DEMO
+        ? listRow({ icon: SET_ICON.demo, label: '체험 끝내기', act: 'exitDemo' })
+        : listRow({ icon: SET_ICON.demo, label: '예시 데이터로 체험하기', act: 'sample' }),
+    ], '실제 기록과 분리된 예시로 앱을 둘러봐요. 저장·동기화되지 않고, 끝내면 사라져요.')}
     ${list([listRow({ icon: SET_ICON.reset, label: '데이터 초기화', href: '#/settings/reset' })])}
     ${list([
       listRow({ icon: SET_ICON.doc, label: '이용약관 및 개인정보 안내', href: '#/settings/terms' }),
@@ -1913,7 +1937,7 @@ function pageSettingsSub(sub) {
         document.getElementById('importFile').addEventListener('change', (e) => {
           const file = e.target.files[0];
           e.target.value = '';
-          if (file) importBackup(file);
+          if (file && !DEMO) importBackup(file);
         });
       },
     };
@@ -2201,7 +2225,7 @@ function addSample() {
     id: sid,
     name: '예시 학생',
     grade: '중2',
-    memo: '예시 데이터예요. 둘러본 뒤 학생 화면 오른쪽 위 연필 → 학생 삭제로 지울 수 있어요.',
+    memo: '체험용 예시 학생이에요. 마음껏 눌러 보세요. 체험을 끝내면 사라지고, 실제 기록에는 남지 않아요.',
     schedule,
     scheduleSince: addDays(today, -10),
     createdAt: Date.now(),
@@ -2230,13 +2254,62 @@ function addSample() {
 }
 
 /* =========================================================
+   체험 모드 — 예시 데이터는 실제 기록과 섞지 않는다
+   ========================================================= */
+function demoState() {
+  const keep = S;
+  S = emptyState();
+  S.meta.persistAsked = true;
+  const sid = addSample();
+  const demo = S;
+  S = keep;
+  return { demo, sid };
+}
+
+function enterDemo(existing = null) {
+  if (!DEMO) REAL = S;
+  let sid = null;
+  if (existing) S = normalize(existing);
+  else {
+    const d = demoState();
+    S = d.demo;
+    sid = d.sid;
+  }
+  DEMO = true;
+  try {
+    sessionStorage.setItem(DEMO_KEY, JSON.stringify(S));
+  } catch {}
+  return sid;
+}
+
+async function exitDemo() {
+  sessionStorage.removeItem(DEMO_KEY);
+  DEMO = false;
+  S = REAL || normalize(await loadState().catch(() => null));
+  REAL = null;
+  resetBaseline();
+  go('#/', true);
+  toast('체험을 끝냈어요. 체험 내용은 남지 않아요.');
+  updateBadge();
+  scheduleSync(500);
+}
+
+// 체험 중 막는 동작 (실제 기록에 닿는 것)
+const DEMO_BLOCKED = new Set(['export', 'reset', 'restoreSnap', 'connectDrive', 'syncNow', 'disconnectDrive', 'withdrawConsent']);
+const DEMO_BLOCKED_PAGES = new Set(['backup', 'storage', 'sync', 'reset', 'consent']);
+
+/* =========================================================
    버튼 동작
    ========================================================= */
 const ACTIONS = {
-  async sample() {
-    const sid = addSample();
-    await commit('예시 데이터를 넣었어요');
+  sample() {
+    const sid = enterDemo();
     go(`#/student/${sid}`);
+    toast('체험을 시작했어요. 실제 기록과는 분리돼 있어요.');
+  },
+
+  exitDemo() {
+    exitDemo();
   },
 
   msgLesson(id) {
@@ -2543,6 +2616,7 @@ document.addEventListener('click', (e) => {
   const fn = ACTIONS[el.dataset.act];
   if (!fn) return;
   e.preventDefault();
+  if (DEMO && DEMO_BLOCKED.has(el.dataset.act)) return toast('체험 중에는 쓸 수 없어요. 체험을 끝낸 뒤 이용해 주세요.');
   fn(el.dataset.id, el);
 });
 
@@ -2570,6 +2644,15 @@ window.addEventListener('hashchange', render);
   if (raw && fromV < SCHEMA) await saveState(S);
   resetBaseline();
   const oauth = handleOAuthReturn();
+  // 이 탭에서 체험 중이었다면 이어서 (새로고침해도 유지, 탭을 닫으면 끝)
+  const savedDemo = !oauth && sessionStorage.getItem(DEMO_KEY);
+  if (savedDemo) {
+    try {
+      enterDemo(JSON.parse(savedDemo));
+    } catch {
+      sessionStorage.removeItem(DEMO_KEY);
+    }
+  }
   render();
   if (oauth === 'connected') {
     drive
@@ -2597,6 +2680,10 @@ window.addEventListener('hashchange', render);
   });
   if (raw && fromV > SCHEMA) toast('더 새 버전 앱에서 만든 데이터예요. 앱을 새로고침해 최신으로 맞춰 주세요.');
   onExternalSave(async () => {
+    if (DEMO) {
+      REAL = normalize(await loadState()); // 체험 중이면 실제 기록만 조용히 새로 고친다
+      return;
+    }
     S = normalize(await loadState());
     resetBaseline();
     render();
