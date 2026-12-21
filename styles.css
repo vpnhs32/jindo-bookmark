@@ -462,3 +462,24 @@ input::placeholder, textarea::placeholder { color: var(--line-strong); }
 .consent-all .row-label { font-weight: 650; }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
 .sync-art { width: 170px; margin-top: 8px; }
+
+/* ---------- 첫 실행 안내 ---------- */
+.intro {
+  min-height: 100dvh; max-width: 480px; margin: 0 auto;
+  padding: calc(40px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; text-align: center;
+}
+.intro .hero-art { width: 112px; margin-bottom: 14px; }
+.intro h1 { margin: 0 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.intro > p { margin: 0; font-size: 14.5px; }
+.intro-list { list-style: none; margin: 32px 0 0; padding: 0; display: flex; flex-direction: column; gap: 22px; text-align: left; }
+.intro-list li { display: flex; gap: 14px; align-items: flex-start; }
+.intro-icon {
+  flex: none; width: 40px; height: 40px; border-radius: 12px;
+  border: 1px solid var(--line); color: var(--accent);
+  display: flex; align-items: center; justify-content: center;
+}
+.intro-icon svg { width: 22px; height: 22px; }
+.intro-list b { display: block; font-size: 15.5px; font-weight: 650; margin-bottom: 3px; }
+.intro-list li span:last-child { display: block; font-size: 14px; line-height: 1.55; color: var(--muted); }
+.intro-foot { margin-top: auto; padding-top: 32px; display: flex; flex-direction: column; align-items: center; gap: 10px; }

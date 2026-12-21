@@ -6,7 +6,7 @@ import * as drive from './sync.js';
 import { CONFIG } from './config.js';
 import { TERMS_VERSION, CONSENT_ITEMS, termsHtml } from './terms.js';
 
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 const SCHEMA = 3; // 데이터 구조 버전. 필드를 바꾸면 올리고 normalize()에 변환을 넣는다.
 const app = document.getElementById('app');
 let S = null; // 전체 상태
@@ -560,7 +560,9 @@ function render() {
   closeSheets();
   const [a, b, c, d] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   let view;
-  if (!a) view = pageHome();
+  // 처음 연 기기에서는 안내 한 장을 먼저 보여 준다 (약관 화면은 볼 수 있게 둔다)
+  if (!introSeen() && !(a === 'settings' && b === 'terms')) view = pageIntro();
+  else if (!a) view = pageHome();
   else if (a === 'settings') view = pageSettings(b);
   else if (a === 'student-new') view = pageStudentForm(null);
   else if (a === 'student' && b && !c) view = pageStudent(b);
@@ -578,6 +580,50 @@ function render() {
     currentHash = location.hash;
   }
   view.mount?.();
+}
+
+/* =========================================================
+   첫 실행 안내 (동의 강요 없이 안내만, 기기마다 한 번)
+   ========================================================= */
+const INTRO_KEY = 'jindo-intro';
+const INTRO_VERSION = 1;
+const introSeen = () => Number(localStorage.getItem(INTRO_KEY) || 0) >= INTRO_VERSION;
+
+const INTRO_POINTS = [
+  {
+    icon: svgLine('<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/><path d="M10 9.5l1.5 1.5 3-3"/>'),
+    title: '기록은 이 휴대폰에만 저장돼요',
+    text: '회원가입도, 운영자 서버도 없어요. 운영자를 포함해 누구도 선생님의 기록을 볼 수 없어요.',
+  },
+  {
+    icon: svgLine('<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>'),
+    title: '학생 정보는 꼭 필요한 만큼만',
+    text: '이름 대신 별칭을 써도 괜찮아요. 학생 정보는 입력한 선생님이 책임지고 관리해 주세요.',
+  },
+  {
+    icon: svgLine('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>'),
+    title: '백업은 직접 챙겨 주세요',
+    text: '앱을 지우거나 브라우저 데이터를 지우면 기록도 사라져요. 설정의 백업이나 구글 드라이브 동기화로 지킬 수 있어요.',
+  },
+];
+
+function pageIntro() {
+  const html = `
+    <main class="intro">
+      ${HERO_ART}
+      <h1>진도 책갈피</h1>
+      <p class="muted">교재마다 어디까지 했는지, 멈춘 곳에는 책갈피를.</p>
+      <ul class="intro-list">
+        ${INTRO_POINTS.map(
+          (x) => `<li><span class="intro-icon">${x.icon}</span><div><b>${x.title}</b><span>${x.text}</span></div></li>`
+        ).join('')}
+      </ul>
+      <div class="intro-foot">
+        <button class="btn primary block" data-act="startApp">시작하기</button>
+        <a class="link-btn quiet" href="#/settings/terms">이용약관 및 개인정보 안내 보기</a>
+      </div>
+    </main>`;
+  return { html };
 }
 
 function pageNotFound() {
@@ -2203,6 +2249,12 @@ const ACTIONS = {
     if (t) await drive.revoke(t);
     toast('동의를 철회했어요');
     go('#/settings', true);
+  },
+
+  startApp() {
+    localStorage.setItem(INTRO_KEY, String(INTRO_VERSION));
+    if (location.hash && location.hash !== '#/') go('#/', true);
+    else render();
   },
 
   setTheme(v) {
