@@ -483,3 +483,18 @@ input::placeholder, textarea::placeholder { color: var(--line-strong); }
 .intro-list b { display: block; font-size: 15.5px; font-weight: 650; margin-bottom: 3px; }
 .intro-list li span:last-child { display: block; font-size: 14px; line-height: 1.55; color: var(--muted); }
 .intro-foot { margin-top: auto; padding-top: 32px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+
+/* ---------- 학부모 메시지 ---------- */
+.lesson-msg { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.lesson-msg .link-btn { display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; }
+.lesson-msg .link-btn svg { width: 17px; height: 17px; }
+.lesson-msg .sent { font-size: 12.5px; color: var(--accent-mid); }
+.msg-tone { margin-bottom: 10px; grid-template-columns: 1fr 1fr; }
+.msg-text {
+  width: 100%; box-sizing: border-box; resize: vertical; min-height: 230px;
+  padding: 12px 13px; border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--bg); color: var(--ink); font: inherit; font-size: 14.5px; line-height: 1.6;
+}
+.msg-text:focus { outline: none; border-color: var(--accent); }
+.msg-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 2px 2px; }
+.msg-tools .small { font-size: 12.5px; text-align: right; }

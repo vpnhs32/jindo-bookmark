@@ -6,7 +6,7 @@ import * as drive from './sync.js';
 import { CONFIG } from './config.js';
 import { TERMS_VERSION, CONSENT_ITEMS, termsHtml } from './terms.js';
 
-const VERSION = '0.4.2';
+const VERSION = '0.5.0';
 const SCHEMA = 3; // 데이터 구조 버전. 필드를 바꾸면 올리고 normalize()에 변환을 넣는다.
 const app = document.getElementById('app');
 let S = null; // 전체 상태
@@ -24,6 +24,7 @@ const parseDate = (s) => {
   const [y, m, d] = String(s).split('-').map(Number);
   return new Date(y, m - 1, d);
 };
+const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 86400000);
 const daysFromToday = (s) => Math.round((parseDate(s) - parseDate(todayStr())) / 86400000);
 const fmtDate = (s) => {
   const d = parseDate(s);
@@ -60,6 +61,7 @@ const ICON = {
   bookmark: svgLine('<path d="M7 4h10v16l-5-3.6L7 20z"/>', 1.8),
   bell: svgLine('<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>'),
   report: svgLine('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'),
+  chat: svgLine('<path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6a2.5 2.5 0 0 1-2.5 2.5H11l-4 3.5V15h.5A2.5 2.5 0 0 1 5 12.5z"/><path d="M9 9.5h6"/>'),
   mark: svgLine('<path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H19v13H6.5A1.5 1.5 0 0 0 5 18.5z"/><path d="M5 18.5A1.5 1.5 0 0 0 6.5 20H19v-3"/><path d="M10.5 4v6.5l2-1.5 2 1.5V4"/>'),
 };
 
@@ -84,6 +86,8 @@ const HERO_ART = `
 /* =========================================================
    상태
    ========================================================= */
+const defaultMsgPrefs = () => ({ tone: 'polite', greeting: '', closing: '', signer: '' });
+
 function emptyState() {
   return {
     v: SCHEMA,
@@ -94,6 +98,7 @@ function emptyState() {
     reportNotes: {}, // 월간 리포트 선생님 코멘트 { "학생id:YYYY-MM": "..." }
     stamps: {}, // 기록별 마지막으로 고친 시각 (동기화 합치기용)
     deleted: {}, // 지운 기록과 지운 시각 (동기화 합치기용)
+    msgPrefs: defaultMsgPrefs(), // 학부모 메시지 공통 설정
     meta: { createdAt: Date.now(), lastBackupAt: null, persistAsked: false },
   };
 }
@@ -113,6 +118,7 @@ function normalize(x) {
     reportNotes: s.reportNotes && typeof s.reportNotes === 'object' ? s.reportNotes : {},
     stamps: s.stamps && typeof s.stamps === 'object' ? s.stamps : {},
     deleted: s.deleted && typeof s.deleted === 'object' ? s.deleted : {},
+    msgPrefs: { ...defaultMsgPrefs(), ...(s.msgPrefs && typeof s.msgPrefs === 'object' ? s.msgPrefs : {}) },
     meta: { createdAt: Date.now(), lastBackupAt: null, persistAsked: false, ...(s.meta || {}) },
   };
   out.students.forEach((st) => {
@@ -120,6 +126,8 @@ function normalize(x) {
     st.memo ??= '';
     st.schedule = arr(st.schedule).filter((x) => Number.isInteger(x?.day) && x.day >= 0 && x.day <= 6);
     st.scheduleSince ??= null;
+    st.parentTitle ??= ''; // 학부모 메시지 호칭 (비우면 '이름 학부모님')
+    st.msgMemo ??= false; // 수업 전체 메모를 학부모 메시지에 넣을지
   });
   out.tracks.forEach((t) => {
     t.position ??= '';
@@ -133,6 +141,7 @@ function normalize(x) {
   out.lessons.forEach((l) => {
     l.entries ??= [];
     l.memo ??= '';
+    l.msgSentAt ??= null; // 학부모 메시지를 공유·복사한 시각
   });
   return out;
 }
@@ -393,6 +402,7 @@ const syncPayload = () => ({
   lessons: S.lessons,
   skips: S.skips,
   reportNotes: S.reportNotes,
+  msgPrefs: S.msgPrefs,
   stamps: S.stamps,
   deleted: S.deleted,
 });
@@ -513,7 +523,7 @@ function shell({ title, sub = '', back = '', right = '', body }) {
   <main class="page">${body}</main>`;
 }
 
-function sheet({ title, body, submitLabel = '저장', danger = false, onSubmit }) {
+function sheet({ title, body, submitLabel = '저장', cancelLabel = '취소', danger = false, onSubmit }) {
   closeSheets();
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap';
@@ -524,7 +534,7 @@ function sheet({ title, body, submitLabel = '저장', danger = false, onSubmit }
       <h2>${esc(title)}</h2>
       ${body}
       <div class="sheet-actions">
-        <button type="button" class="btn" data-close>취소</button>
+        <button type="button" class="btn" data-close>${esc(cancelLabel)}</button>
         <button type="submit" class="btn ${danger ? 'danger' : 'primary'}">${esc(submitLabel)}</button>
       </div>
     </form>`;
@@ -556,6 +566,7 @@ function closeSheets() {
    라우터
    ========================================================= */
 let currentHash = null;
+let pendingMessage = null;
 function render() {
   closeSheets();
   const [a, b, c, d] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
@@ -580,6 +591,11 @@ function render() {
     currentHash = location.hash;
   }
   view.mount?.();
+  if (pendingMessage) {
+    const id = pendingMessage;
+    pendingMessage = null;
+    openMessage(id);
+  }
 }
 
 /* =========================================================
@@ -835,6 +851,10 @@ function lessonItem(l) {
       </div>
       <ul class="entries">${l.entries.map((e) => entryLines(e, true)).join('')}</ul>
       ${l.memo ? `<p class="memo">${esc(l.memo)}</p>` : ''}
+      <div class="lesson-msg">
+        <button class="link-btn" data-act="msgLesson" data-id="${l.id}">${ICON.chat}학부모 메시지</button>
+        ${l.msgSentAt ? `<span class="sent">보냄 · ${fmtDate(todayStr(new Date(l.msgSentAt)))}</span>` : ''}
+      </div>
     </article>`;
 }
 
@@ -939,6 +959,13 @@ function pageStudentForm(id) {
       </fieldset>
       <label class="field"><span>메모 <em>선택</em></span>
         <textarea name="memo" rows="3" placeholder="특이사항 등">${esc(st?.memo)}</textarea></label>
+      <fieldset class="field">
+        <legend>학부모 메시지</legend>
+        <label class="field sm"><span>받는 분 호칭 <em>선택</em></span>
+          <input name="parentTitle" maxlength="30" value="${esc(st?.parentTitle)}" placeholder="비우면 '${esc(st?.name || '이름')} 학부모님'"></label>
+        <label class="check-row"><input type="checkbox" name="msgMemo" ${st?.msgMemo ? 'checked' : ''}>
+          <span>수업 전체 메모도 메시지에 넣기 <em>교재별 메모는 넣지 않아요</em></span></label>
+      </fieldset>
       <button class="btn primary block" type="submit">${st ? '저장' : '학생 추가'}</button>
       ${st ? `<button class="btn danger-ghost block" type="button" data-act="delStudent" data-id="${st.id}">학생 삭제</button>` : ''}
     </form>`;
@@ -962,11 +989,14 @@ function pageStudentForm(id) {
         if (st) {
           if (!sameDays(st.schedule, schedule)) st.scheduleSince = todayStr();
           st.schedule = schedule;
-          Object.assign(st, { name, grade: val(fd, 'grade'), memo: val(fd, 'memo') });
+          Object.assign(st, { name, grade: val(fd, 'grade'), memo: val(fd, 'memo'), parentTitle: val(fd, 'parentTitle'), msgMemo: !!fd.get('msgMemo') });
           await commit('저장했어요');
           go(`#/student/${st.id}`, true);
         } else {
-          const ns = { id: uid(), name, grade: val(fd, 'grade'), memo: val(fd, 'memo'), schedule, scheduleSince: todayStr(), createdAt: Date.now() };
+          const ns = {
+            id: uid(), name, grade: val(fd, 'grade'), memo: val(fd, 'memo'), schedule, scheduleSince: todayStr(), createdAt: Date.now(),
+            parentTitle: val(fd, 'parentTitle'), msgMemo: !!fd.get('msgMemo'),
+          };
           S.students.push(ns);
           await commit('학생을 추가했어요. 이제 교재를 등록해 주세요.');
           go(`#/student/${ns.id}/track-new`, true);
@@ -1218,6 +1248,8 @@ function pageLessonForm(sid, dateParam) {
             hwNew: val(fd, `hw_${id}`),
             note: val(fd, `note_${id}`),
           };
+          // 시험이 끝나 책갈피에서 다시 시작한 첫 수업이면 메시지에 알릴 수 있게 남긴다
+          if (t.resumeNotice) entry.resumed = t.resumeNotice.position || '';
           const list = checklistOf(t);
           if (list.length) {
             const newly = [];
@@ -1248,8 +1280,10 @@ function pageLessonForm(sid, dateParam) {
           t.resumeNotice = null;
         }
         S.skips = S.skips.filter((x) => !(x.studentId === sid && x.date === date));
-        S.lessons.push({ id: uid(), studentId: sid, date, memo: val(fd, 'memo'), entries, createdAt: Date.now() });
+        const lesson = { id: uid(), studentId: sid, date, memo: val(fd, 'memo'), entries, createdAt: Date.now(), msgSentAt: null };
+        S.lessons.push(lesson);
         await commit(kept ? '저장했어요 · 더 최근 기록이 있는 교재는 다음 시작 지점을 그대로 뒀어요' : '수업 기록을 저장했어요');
+        pendingMessage = lesson.id; // 학생 화면으로 돌아간 뒤 학부모 메시지 창을 연다
         go(`#/student/${sid}`, true);
       });
     },
@@ -1609,6 +1643,214 @@ function pageReport(sid, ymParam) {
 }
 
 /* =========================================================
+   학부모 메시지 — 수업 기록으로 문장을 조립한다 (서버·AI 없음)
+   ========================================================= */
+// 받침 여부로 조사 고르기. 한글은 받침, 숫자·영문은 읽는 소리로 판단
+function hasBatchim(word) {
+  const ch = String(word).trim().replace(/[)\]}'"’”.\s]+$/, '').slice(-1);
+  if (!ch) return false;
+  const c = ch.charCodeAt(0);
+  if (c >= 0xac00 && c <= 0xd7a3) return (c - 0xac00) % 28 !== 0;
+  if ('0136780'.includes(ch)) return true;
+  if ('2459'.includes(ch)) return false;
+  return /[lmnrLMNR]/.test(ch);
+}
+const eul = (w) => `${w}${hasBatchim(w) ? '을' : '를'}`;
+const eun = (w) => `${w}${hasBatchim(w) ? '은' : '는'}`;
+
+const MSG_TONE = { polite: '정중하게', short: '짧게' };
+const MSG_DEFAULT = {
+  polite: {
+    greeting: '안녕하십니까, {호칭}. {학생} 학생의 {날짜} 수업 내용을 전해 드리겠습니다.',
+    closing: '궁금하신 점은 언제든 편하게 연락 주십시오. 감사합니다.',
+  },
+  short: { greeting: '{호칭}, {날짜} 수업 안내드려요.', closing: '감사합니다.' },
+};
+const stripCarry = (x) => String(x).replace(/^(\(이어서\)\s*)+/, '');
+const parentTitleOf = (st) => st.parentTitle || `${st.name} 학부모님`;
+
+// 수업 다음 날부터 2주 안에서 휴강이 아닌 첫 수업
+function nextLessonAfter(st, date) {
+  for (let i = 1; i <= 14; i++) {
+    const d = addDays(date, i);
+    const slot = slotOn(st, d);
+    if (slot && !isSkipped(st.id, d)) return { date: d, time: slot.time };
+  }
+  return null;
+}
+
+function buildParentMessage(lessonId, tone = S.msgPrefs.tone) {
+  const l = S.lessons.find((x) => x.id === lessonId);
+  const st = l && student(l.studentId);
+  if (!l || !st) return '';
+  const polite = tone !== 'short';
+  const P = S.msgPrefs;
+  const fill = (tpl) =>
+    tpl.replaceAll('{호칭}', parentTitleOf(st)).replaceAll('{학생}', st.name).replaceAll('{날짜}', shortDate(l.date));
+  const lines = [];
+
+  for (const e of l.entries) {
+    const t = track(e.trackId);
+    if (!t) continue;
+    const k = KIND[t.kind];
+    const name = t.title;
+    const units = (e.scopeDone || []).join(', ');
+    let wroteTitle = false;
+
+    if (t.kind === 'exam' && t.exam.scope.length) {
+      const total = t.exam.scope.length;
+      const fin = t.exam.scope.filter((i) => i.done).length;
+      const n = daysBetween(l.date, t.exam.date);
+      const dd = n > 0 ? `D-${n}` : n === 0 ? 'D-day' : '';
+      lines.push(
+        polite
+          ? `· 시험 대비: 범위 ${total}개 중 ${fin}개를 마쳤습니다.${dd ? ` (시험까지 ${dd})` : ''}`
+          : `· 시험범위 ${fin}/${total}${dd ? ` (${dd})` : ''}`
+      );
+    }
+    if (e.resumed !== undefined) {
+      const pos = e.resumed || '지난번 멈춘 곳';
+      lines.push(polite ? `· 시험이 끝나 ${eun(name)} 지난번 멈춘 ${e.resumed || '곳'}부터 다시 이어 가겠습니다.` : `· ${name} ${pos}부터 재개`);
+    }
+    if (k.p) {
+      const unitTail = units ? (polite ? ` ${eul(units)} 마무리했습니다.` : ` (${units} 완료)`) : '';
+      if (e.to && e.from && e.from !== e.to) {
+        lines.push(polite ? `· ${name}: ${e.from} → ${e.to}까지 진행했습니다.${unitTail}` : `· ${name} ${e.from}→${e.to}${unitTail}`);
+        wroteTitle = true;
+      } else if (e.to && !e.from) {
+        lines.push(polite ? `· ${name}: ${e.to}까지 진행했습니다.${unitTail}` : `· ${name} ~${e.to}${unitTail}`);
+        wroteTitle = true;
+      } else if (e.to && e.from === e.to) {
+        lines.push(polite ? `· ${name}: 지난 내용을 복습하고 문제 풀이를 진행했습니다.${unitTail}` : `· ${name} 복습${unitTail}`);
+        wroteTitle = true;
+      } else if (units) {
+        lines.push(polite ? `· ${name}: ${eul(units)} 마무리했습니다.` : `· ${name} (${units} 완료)`);
+        wroteTitle = true;
+      }
+    } else if (units) {
+      lines.push(polite ? `· ${name}: ${eul(units)} 마무리했습니다.` : `· ${name} (${units} 완료)`);
+      wroteTitle = true;
+    }
+    // 진도 줄이 없는 교재(숙제용 등)는 숙제 줄 앞에 교재 이름을 붙인다
+    const who = wroteTitle ? '' : `${name} `;
+    if (e.hwCheck) {
+      const range = e.hwCheckedText ? `(${stripCarry(e.hwCheckedText)})` : '';
+      const hwPolite = {
+        done: `· ${who}지난 숙제${range}는 꼼꼼하게 잘 해 왔습니다.`,
+        partial: `· ${who}지난 숙제${range}는 일부 해 왔습니다. 남은 부분은 다음 시간에 함께 확인하겠습니다.`,
+        none: `· ${who}지난 숙제${range}는 이번에 하지 못했습니다. 다음 수업 전까지 마칠 수 있도록 함께 챙기겠습니다.`,
+      };
+      const hwShort = { done: `· ${who}숙제 완료`, partial: `· ${who}숙제 일부`, none: `· ${who}숙제 미완료, 다음 시간 확인` };
+      lines.push((polite ? hwPolite : hwShort)[e.hwCheck]);
+    }
+    if (e.hwNew) {
+      // '(이어서)'는 앱 안의 표시. 메시지에서는 '지난 숙제의 남은 부분'으로 풀어 쓴다
+      const carried = /^\(이어서\)\s*/.test(e.hwNew);
+      const hw = stripCarry(e.hwNew);
+      lines.push(
+        polite
+          ? carried
+            ? `· ${who}이번 숙제는 지난 숙제의 남은 부분(${hw})입니다.`
+            : `· ${who}이번 숙제는 ${hw}입니다.`
+          : `· ${who}숙제: ${carried ? `${hw} 남은 부분` : hw}`
+      );
+    }
+  }
+  if (st.msgMemo && l.memo) lines.push(`· ${l.memo}`);
+
+  const out = [fill(P.greeting || MSG_DEFAULT[polite ? 'polite' : 'short'].greeting), ''];
+  out.push(...(lines.length ? lines : [polite ? '· 오늘 수업을 잘 마쳤습니다.' : '· 수업 완료']));
+  out.push('');
+  const next = nextLessonAfter(st, l.date);
+  if (next) out.push(polite ? `다음 수업은 ${fmtDate(next.date)}${next.time ? ` ${next.time}` : ''}입니다.` : `다음: ${fmtDate(next.date)}${next.time ? ` ${next.time}` : ''}`);
+  out.push(fill(P.closing || MSG_DEFAULT[polite ? 'polite' : 'short'].closing));
+  if (P.signer) out.push(polite ? `— ${P.signer} 드림` : `— ${P.signer}`);
+  return out.join('\n');
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+}
+
+async function markSent(lessonId) {
+  const l = S.lessons.find((x) => x.id === lessonId);
+  if (!l) return;
+  l.msgSentAt = Date.now();
+  await commit();
+  // 뒤에 보이는 수업 기록에도 바로 '보냄'을 표시한다
+  const box = document.querySelector(`#app [data-act="msgLesson"][data-id="${lessonId}"]`)?.parentElement;
+  if (box) {
+    box.querySelector('.sent')?.remove();
+    box.insertAdjacentHTML('beforeend', `<span class="sent">보냄 · ${fmtDate(todayStr())}</span>`);
+  }
+}
+
+function openMessage(lessonId) {
+  const l = S.lessons.find((x) => x.id === lessonId);
+  const st = l && student(l.studentId);
+  if (!l || !st) return;
+  let tone = S.msgPrefs.tone;
+  let edited = false;
+  const wrap = sheet({
+    title: `학부모 메시지 · ${fmtDate(l.date)}`,
+    submitLabel: '공유하기',
+    cancelLabel: '닫기',
+    body: `
+      <div class="seg msg-tone">
+        ${Object.entries(MSG_TONE).map(([v, lab]) => `<label><input type="radio" name="tone" value="${v}" ${tone === v ? 'checked' : ''}><span>${lab}</span></label>`).join('')}
+      </div>
+      <textarea class="msg-text" name="text" rows="13">${esc(buildParentMessage(lessonId, tone))}</textarea>
+      <div class="msg-tools">
+        <button type="button" class="link-btn" data-msg="copy">복사</button>
+        <span class="muted small">${S.msgPrefs.signer ? `받는 분: ${esc(parentTitleOf(st))}` : '서명은 설정 → 학부모 메시지에서 넣을 수 있어요'}</span>
+      </div>`,
+    async onSubmit(fd) {
+      const text = String(fd.get('text') || '');
+      try {
+        if (navigator.share) await navigator.share({ text });
+        else {
+          await copyText(text);
+          toast('복사했어요. 카톡이나 문자에 붙여 넣으세요.');
+        }
+      } catch (e) {
+        if (e.name === 'AbortError') return false; // 공유 창을 닫았으면 메시지 창은 그대로
+        await copyText(text);
+        toast('복사했어요. 카톡이나 문자에 붙여 넣으세요.');
+      }
+      await markSent(lessonId);
+      render();
+    },
+  });
+  const ta = wrap.querySelector('.msg-text');
+  ta.addEventListener('input', () => (edited = true));
+  wrap.querySelectorAll('input[name=tone]').forEach((r) =>
+    r.addEventListener('change', () => {
+      if (edited && !confirm('직접 고친 내용이 있어요. 말투를 바꾸면 처음 문장으로 돌아가요. 바꿀까요?')) {
+        wrap.querySelector(`input[name=tone][value="${tone}"]`).checked = true;
+        return;
+      }
+      tone = r.value;
+      edited = false;
+      ta.value = buildParentMessage(lessonId, tone);
+    })
+  );
+  wrap.querySelector('[data-msg=copy]').addEventListener('click', async () => {
+    await copyText(ta.value);
+    toast('복사했어요. 카톡이나 문자에 붙여 넣으세요.');
+    await markSent(lessonId);
+  });
+}
+
+/* =========================================================
    설정 — 첫 화면은 한 줄 목록, 누르면 세부 화면
    ========================================================= */
 const SET_ICON = {
@@ -1665,6 +1907,7 @@ function pageSettings(sub) {
       listRow({ icon: SET_ICON.backup, label: '백업', value: lastBackupText(), href: '#/settings/backup' }),
       listRow({ icon: SET_ICON.storage, label: '저장 공간', value: `학생 ${S.students.length}명`, href: '#/settings/storage' }),
     ])}
+    ${list([listRow({ icon: ICON.chat, label: '학부모 메시지', value: MSG_TONE[S.msgPrefs.tone], href: '#/settings/message' })])}
     ${list([
       listRow({ icon: ICON.bell, label: '알림', value: '앱 안 알림', href: '#/settings/notify' }),
       listRow({ icon: SET_ICON.install, label: '휴대폰에 앱으로 설치', href: '#/settings/install' }),
@@ -1745,6 +1988,39 @@ function pageSettingsSub(sub) {
             : p === false
               ? '홈 화면에 설치해 쓰면 보호될 가능성이 높아요. 백업을 자주 해 두세요.'
               : '이 브라우저는 저장 보호 상태를 알려주지 않아요. 백업을 자주 해 두세요.';
+      },
+    };
+  }
+
+  if (sub === 'message') {
+    const P = S.msgPrefs;
+    const def = MSG_DEFAULT[P.tone === 'short' ? 'short' : 'polite'];
+    const body = `
+      ${list(
+        Object.entries(MSG_TONE).map(([v, l]) => listRow({ label: l, act: 'setMsgTone', id: v, check: P.tone === v })),
+        '수업 기록을 저장하면 이 말투로 메시지가 자동으로 만들어져요. 보내기 전에 고칠 수 있어요.'
+      )}
+      <form id="msgPrefs" class="form" autocomplete="off">
+        <label class="field"><span>서명 <em>선택 · 메시지 맨 아래</em></span>
+          <input name="signer" maxlength="30" value="${esc(P.signer)}" placeholder="예: 윤민근"></label>
+        <label class="field"><span>첫인사 <em>비우면 기본 문장</em></span>
+          <textarea name="greeting" rows="2" placeholder="${esc(def.greeting)}">${esc(P.greeting)}</textarea>
+          <small class="muted">{호칭} {학생} {날짜}를 넣으면 자동으로 바뀌어요.</small></label>
+        <label class="field"><span>맺음말 <em>비우면 기본 문장</em></span>
+          <textarea name="closing" rows="2" placeholder="${esc(def.closing)}">${esc(P.closing)}</textarea></label>
+      </form>
+      <p class="list-caption">받는 분 호칭과 수업 메모 포함 여부는 학생마다 학생 정보 수정에서 정해요. 메시지는 앱이 직접 보내지 않고, 선생님이 고른 카톡·문자로 보내져요.</p>`;
+    return {
+      html: shell({ title: '학부모 메시지', back, body }),
+      mount() {
+        const f = document.getElementById('msgPrefs');
+        let timer;
+        f.addEventListener('input', () => {
+          const fd = new FormData(f);
+          Object.assign(S.msgPrefs, { signer: val(fd, 'signer'), greeting: val(fd, 'greeting'), closing: val(fd, 'closing') });
+          clearTimeout(timer);
+          timer = setTimeout(() => commit(), 600);
+        });
       },
     };
   }
@@ -1994,6 +2270,16 @@ const ACTIONS = {
     const sid = addSample();
     await commit('예시 데이터를 넣었어요');
     go(`#/student/${sid}`);
+  },
+
+  msgLesson(id) {
+    openMessage(id);
+  },
+
+  async setMsgTone(v) {
+    S.msgPrefs.tone = v;
+    await commit();
+    render();
   },
 
   showAllLessons(id) {

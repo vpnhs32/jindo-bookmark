@@ -19,6 +19,7 @@ export function recordMap(st) {
   (st.lessons || []).forEach((x) => m.set(`l:${x.id}`, x));
   (st.skips || []).forEach((x) => m.set(`k:${x.studentId}|${x.date}`, x));
   Object.entries(st.reportNotes || {}).forEach(([key, text]) => m.set(`n:${key}`, { key, text }));
+  if (st.msgPrefs) m.set('p:msg', st.msgPrefs); // 학부모 메시지 공통 설정
   return m;
 }
 
@@ -70,6 +71,7 @@ function place(out, k, rec) {
   else if (kind === 'l') out.lessons.push(rec);
   else if (kind === 'k') out.skips.push(rec);
   else if (kind === 'n') out.reportNotes[rec.key] = rec.text;
+  else if (kind === 'p') out.msgPrefs = rec;
 }
 
 // 두 상태가 같은 내용인지 빠르게 보기 위한 서명 (기록 키 + 고친 시각 + 지운 시각)
