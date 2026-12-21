@@ -6,7 +6,7 @@ import * as drive from './sync.js';
 import { CONFIG } from './config.js';
 import { TERMS_VERSION, CONSENT_ITEMS, termsHtml } from './terms.js';
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const SCHEMA = 3; // 데이터 구조 버전. 필드를 바꾸면 올리고 normalize()에 변환을 넣는다.
 const app = document.getElementById('app');
 let S = null; // 전체 상태
@@ -666,64 +666,30 @@ function examLine(t) {
   return s;
 }
 
-function nextLine(t) {
-  const k = KIND[t.kind];
-  let main;
-  if (t.kind === 'homework') {
-    main = t.pendingHw
-      ? `확인할 숙제 <b>${esc(t.pendingHw.text)}</b>`
-      : `<span class="muted">확인할 숙제 없음${t.lastHw ? ` · 마지막 숙제 ${esc(t.lastHw.text)}` : ''}</span>`;
-  } else if (t.kind === 'exam') {
-    main = examLine(t);
-  } else {
-    main = `다음 시작 <b>${t.position ? esc(t.position) : '처음부터'}</b>`;
-    if (k.h && t.pendingHw) main += `<span class="sub">숙제 확인 · ${esc(t.pendingHw.text)}</span>`;
-  }
-  if (t.kind !== 'exam' && t.toc.length) main += `<span class="sub">목차 ${progressText(t.toc)} 완료</span>`;
-  const notice = t.resumeNotice
-    ? `<span class="resume">${ICON.bookmark}책갈피에서 다시 시작${t.resumeNotice.note ? ` · ${esc(t.resumeNotice.note)}` : ''}</span>`
+// 홈 학생 목록 한 줄: 이름 + 작은 요약, 오른쪽에 오늘 수업 상태. 누르면 학생 화면
+function studentRow(st) {
+  const last = lessonsOf(st.id)[0];
+  const ex = activeExam(st.id);
+  const paused = tracksOf(st.id, 'paused').length;
+  // 잘릴 때를 대비해 중요한 것부터: 시험대비 → 학년 → 마지막 수업 → 책갈피
+  const sub = [
+    ex ? `시험 ${dday(ex.exam.date)}` : '',
+    st.grade,
+    last ? `${relDay(last.date)} 수업` : '기록 없음',
+    paused ? `책갈피 ${paused}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const ts = todayStatus(st);
+  const today = ts
+    ? `<span class="row-value today ${ts.done ? 'done' : ''} ${ts.pending ? 'pending' : ''}">${ts.slot.time || '오늘'} · ${ts.done ? '기록 완료' : ts.skipped ? '휴강' : '기록 전'}</span>`
     : '';
   return `
-    <li class="${t.kind === 'exam' ? 'is-exam' : ''}">
-      <a href="#/track/${t.id}">
-        <span class="t-title">${esc(t.title)} <span class="chip k-${t.kind}">${t.kind === 'exam' ? dday(t.exam.date) : k.label}</span></span>
-        <span class="t-next">${main}</span>
-        ${notice}
-      </a>
-    </li>`;
-}
-
-function studentCard(st) {
-  const act = tracksOf(st.id, 'active');
-  const paused = tracksOf(st.id, 'paused');
-  const last = lessonsOf(st.id)[0];
-  return `
-  <article class="card student-card">
-    <a class="card-head" href="#/student/${st.id}">
-      <div>
-        <h2>${esc(st.name)}</h2>
-        <p class="muted">${st.grade ? `${esc(st.grade)} · ` : ''}${last ? `마지막 수업 ${relDay(last.date)}` : '아직 수업 기록 없음'}</p>
-        ${(() => {
-          const ts = todayStatus(st);
-          if (!ts) return '';
-          const state = ts.done ? '기록 완료' : ts.skipped ? '휴강' : '기록 전';
-          return `<p class="today-line ${ts.done ? 'done' : ''} ${ts.pending ? 'pending' : ''}">오늘${ts.slot.time ? ` ${ts.slot.time}` : ''} · ${state}</p>`;
-        })()}
-      </div>
-      <span class="chev" aria-hidden="true">›</span>
-    </a>
-    ${
-      act.length
-        ? `<ul class="next-list">${act.map(nextLine).join('')}</ul>`
-        : `<p class="muted pad">진행 중인 교재가 없어요. 학생 화면에서 교재를 추가하세요.</p>`
-    }
-    ${
-      paused.length
-        ? `<a class="paused-note" href="#/student/${st.id}">${ICON.bookmark}<span>멈춘 교재 ${paused.length}개 · ${esc(paused.map((t) => t.title).join(', '))}</span></a>`
-        : ''
-    }
-    <a class="btn primary block" href="#/student/${st.id}/lesson">수업 기록하기</a>
-  </article>`;
+    <a class="list-row student-row" href="#/student/${st.id}">
+      <span class="row-label"><b>${esc(st.name)}</b><small>${esc(sub)}</small></span>
+      ${today}
+      <span class="row-chev">${SET_ICON.chev}</span>
+    </a>`;
 }
 
 function pageHome() {
@@ -763,12 +729,13 @@ function pageHome() {
       ${
         anySchedule
           ? `<h3 class="sec">오늘 수업 <span>${todays.length}</span></h3>
-            ${todays.length ? todays.map(studentCard).join('') : '<p class="muted small">오늘은 등록된 수업이 없어요.</p>'}
-            ${others.length ? `<h3 class="sec">다른 학생 <span>${others.length}</span></h3>${others.map(studentCard).join('')}` : ''}`
-          : `${studs.map(studentCard).join('')}
+            ${todays.length ? `<div class="list">${todays.map(studentRow).join('')}</div>` : '<p class="muted small">오늘은 등록된 수업이 없어요.</p>'}
+            ${others.length ? `<h3 class="sec">다른 학생 <span>${others.length}</span></h3><div class="list">${others.map(studentRow).join('')}</div>` : ''}`
+          : `<h3 class="sec">학생 <span>${studs.length}</span></h3>
+            <div class="list">${studs.map(studentRow).join('')}</div>
             <p class="list-caption">학생 정보에서 수업 요일을 등록하면 오늘 수업할 학생이 맨 위에 나와요.</p>`
       }
-      <a class="btn ghost block" href="#/student-new">+ 학생 추가</a>`;
+      <div class="list"><a class="list-row add-row" href="#/student-new"><span class="row-label">+ 학생 추가</span></a></div>`;
   }
   return {
     html: shell({

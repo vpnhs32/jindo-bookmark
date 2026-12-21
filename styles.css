@@ -498,3 +498,13 @@ input::placeholder, textarea::placeholder { color: var(--line-strong); }
 .msg-text:focus { outline: none; border-color: var(--accent); }
 .msg-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 2px 2px; }
 .msg-tools .small { font-size: 12.5px; text-align: right; }
+
+/* ---------- 홈 학생 목록 (한 줄) ---------- */
+.student-row { min-height: 64px; }
+.student-row .row-label b { display: block; font-size: 16px; font-weight: 650; }
+.student-row .row-label small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.student-row .row-value.today { font-size: 13px; }
+.student-row .row-value.today.pending { color: var(--accent); font-weight: 600; }
+.student-row .row-value.today.done { color: var(--accent-mid); }
+.add-row .row-label { color: var(--accent); font-weight: 600; }
+.list + .sec, .list + .list { margin-top: 18px; }
